@@ -62,9 +62,8 @@ function RootNavigator() {
       </Stack.Protected>
 
       <Stack.Protected guard={signedIn && complete}>
-        <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="(customer)" options={{ headerShown: false }} />
-        <Stack.Screen name="(driver)" options={{ headerShown: false }} />
+        <Stack.Screen name="driver/(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="loads/new" options={{ title: 'Yük oluştur' }} />
         <Stack.Screen name="loads/[id]" options={{ title: 'Yük detayı' }} />
         <Stack.Screen name="route-plans/explore" options={{ title: 'Güzergâh keşfet' }} />

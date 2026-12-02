@@ -33,7 +33,7 @@ export default function ActiveJob() {
         title="Konum paylaşımı"
         note="Canlı takip backend'e merge edilince expo-location + expo-task-manager ile yoldayken arka planda konum gönderilecek."
       />
-      <Button onPress={() => router.push('/(driver)/offers')}>Tüm tekliflerim</Button>
+      <Button onPress={() => router.push('/driver/offers')}>Tüm tekliflerim</Button>
     </Screen>
   );
 }

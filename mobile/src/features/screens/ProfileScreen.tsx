@@ -15,7 +15,7 @@ export function ProfileScreen() {
   const switchTo = (next: AppMode) => {
     if (next === 'driver' && !approved) return router.push('/driver/become');
     setMode(next);
-    router.replace(next === 'driver' ? '/(driver)' : '/(customer)');
+    router.replace(next === 'driver' ? '/driver' : '/');
   };
 
   return (
