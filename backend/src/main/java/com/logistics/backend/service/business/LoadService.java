@@ -5,6 +5,9 @@ import com.logistics.backend.entity.enums.LoadStatus;
 import com.logistics.backend.entity.enums.Role;
 import com.logistics.backend.entity.user.User;
 import com.logistics.backend.exception.BadRequestException;
+import com.logistics.backend.exception.ForbiddenException;
+import com.logistics.backend.payload.response.PageResponse;
+import org.springframework.data.domain.Pageable;
 import com.logistics.backend.exception.ResourceNotFoundException;
 import com.logistics.backend.mapper.LoadMapper;
 import com.logistics.backend.payload.request.CreateLoadRequest;
@@ -14,6 +17,7 @@ import com.logistics.backend.repository.business.LoadRepository;
 import com.logistics.backend.repository.user.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -21,6 +25,7 @@ import java.util.List;
 
 @Service
 @RequiredArgsConstructor
+@Transactional
 public class LoadService {
 
     private final LoadRepository loadRepository;
@@ -29,9 +34,9 @@ public class LoadService {
 
     private final LoadMatchingService loadMatchingService;
 
-    public LoadResponse createLoad(CreateLoadRequest request) {
-        User customer = userRepository.findById(request.getCustomerId())
-                .orElseThrow(() -> new ResourceNotFoundException("Customer not found with id: " + request.getCustomerId()));
+    public LoadResponse createLoad(CreateLoadRequest request, Long customerId) {
+        User customer = userRepository.findById(customerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Customer not found with id: " + customerId));
 
         validateCustomer(customer);
         validateCities(request.getPickupCity(), request.getDeliveryCity());
@@ -79,16 +84,12 @@ public class LoadService {
         return loadMapper.toResponse(load);
     }
 
-    public List<LoadResponse> getOpenLoads() {
-        return loadRepository.findByStatus(LoadStatus.OPEN)
-                .stream()
-                .map(loadMapper::toResponse)
-                .toList();
+    public PageResponse<LoadResponse> getOpenLoads(Pageable pageable) {
+        return PageResponse.of(loadRepository.findByStatus(LoadStatus.OPEN, pageable), loadMapper::toResponse);
     }
 
-    public LoadResponse updateLoad(Long id, UpdateLoadRequest request) {
-        Load load = loadRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Load not found with id: " + id));
+    public LoadResponse updateLoad(Long id, UpdateLoadRequest request, Long userId) {
+        Load load = findOwnedLoad(id, userId);
 
         if (load.getStatus() != LoadStatus.OPEN) {
             throw new BadRequestException("Only OPEN loads can be updated");
@@ -114,12 +115,15 @@ public class LoadService {
         return loadMapper.toResponse(loadRepository.save(load));
     }
 
-    public LoadResponse cancelLoad(Long id) {
-        Load load = loadRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Load not found with id: " + id));
+    public LoadResponse cancelLoad(Long id, Long userId) {
+        Load load = findOwnedLoad(id, userId);
 
         if (load.getStatus() == LoadStatus.DELIVERED) {
             throw new BadRequestException("Delivered load cannot be cancelled");
+        }
+
+        if (load.getStatus() == LoadStatus.IN_TRANSIT) {
+            throw new BadRequestException("A load that is in transit cannot be cancelled");
         }
 
         if (load.getStatus() == LoadStatus.CANCELLED) {
@@ -129,6 +133,17 @@ public class LoadService {
         load.setStatus(LoadStatus.CANCELLED);
 
         return loadMapper.toResponse(loadRepository.save(load));
+    }
+
+    private Load findOwnedLoad(Long id, Long userId) {
+        Load load = loadRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Load not found with id: " + id));
+
+        if (!load.getCustomer().getId().equals(userId)) {
+            throw new ForbiddenException("Only the owner of this load can change it");
+        }
+
+        return load;
     }
 
     private void validateCustomer(User customer) {

@@ -8,6 +8,9 @@ import com.logistics.backend.entity.enums.MatchStatus;
 import com.logistics.backend.entity.enums.NotificationType;
 import com.logistics.backend.entity.enums.RoutePlanStatus;
 import com.logistics.backend.exception.BadRequestException;
+import com.logistics.backend.exception.ForbiddenException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.logistics.backend.exception.ResourceNotFoundException;
 import com.logistics.backend.mapper.LoadMatchMapper;
 import com.logistics.backend.payload.response.LoadMatchResponse;
@@ -19,6 +22,7 @@ import com.logistics.backend.service.user.NotificationService;
 import com.logistics.backend.util.GeoUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -30,6 +34,8 @@ import java.util.List;
 public class LoadMatchingService {
 
     // Maksimum Sapma Limiti: Sürücünün ana rotasından en fazla ne kadar çıkabileceği (km)
+    private static final Logger LOGGER = LoggerFactory.getLogger(LoadMatchingService.class);
+
     private static final double MAX_TOTAL_DEVIATION_KM = 75.0;
 
     // Yakınlık Bonusu Puanlama Sınırı (km)
@@ -86,6 +92,24 @@ public class LoadMatchingService {
                 .toList();
     }
 
+    /** Throws 403 unless {@code userId} owns the load. Used by the controller before any match action on a load. */
+    public void requireLoadOwner(Long loadId, Long userId) {
+        Load load = loadRepository.findById(loadId)
+                .orElseThrow(() -> new ResourceNotFoundException("Load not found with id: " + loadId));
+        if (!load.getCustomer().getId().equals(userId)) {
+            throw new ForbiddenException("Only the owner of this load can do this");
+        }
+    }
+
+    /** Throws 403 unless {@code userId} is the driver of the route plan. */
+    public void requireRoutePlanOwner(Long routePlanId, Long userId) {
+        RoutePlan routePlan = routePlanRepository.findById(routePlanId)
+                .orElseThrow(() -> new ResourceNotFoundException("Route plan not found with id: " + routePlanId));
+        if (!routePlan.getDriver().getId().equals(userId)) {
+            throw new ForbiddenException("Only the driver of this route plan can do this");
+        }
+    }
+
     public List<LoadMatchResponse> getMatchesByLoadId(Long loadId) {
         loadRepository.findById(loadId)
                 .orElseThrow(() -> new ResourceNotFoundException("Load not found with id: " + loadId));
@@ -106,10 +130,30 @@ public class LoadMatchingService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
+    public LoadMatchResponse getAcceptedMatchForLoad(Long loadId, Long userId) {
+        LoadMatch match = loadMatchRepository.findByLoadIdAndStatus(loadId, MatchStatus.ACCEPTED)
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException("No accepted match found for load id: " + loadId));
+
+        boolean isParticipant = match.getLoad().getCustomer().getId().equals(userId)
+                || match.getRoutePlan().getDriver().getId().equals(userId);
+        if (!isParticipant) {
+            throw new AccessDeniedException("Only delivery participants can view the accepted match");
+        }
+
+        return loadMatchMapper.toResponse(match);
+    }
+
     @Transactional
-    public LoadMatchResponse acceptMatch(Long matchId) {
+    public LoadMatchResponse acceptMatch(Long matchId, Long userId) {
         LoadMatch match = loadMatchRepository.findById(matchId)
                 .orElseThrow(() -> new ResourceNotFoundException("Match not found with id: " + matchId));
+
+        if (!match.getLoad().getCustomer().getId().equals(userId)) {
+            throw new ForbiddenException("Only the owner of the load can accept this match");
+        }
 
         if (match.getStatus() != MatchStatus.PENDING) {
             throw new BadRequestException("Only PENDING matches can be accepted");
@@ -201,9 +245,15 @@ public class LoadMatchingService {
         return loadMatchMapper.toResponse(match);
     }
 
-    public LoadMatchResponse rejectMatch(Long matchId) {
+    public LoadMatchResponse rejectMatch(Long matchId, Long userId) {
         LoadMatch match = loadMatchRepository.findById(matchId)
                 .orElseThrow(() -> new ResourceNotFoundException("Match not found with id: " + matchId));
+
+        boolean isParticipant = match.getLoad().getCustomer().getId().equals(userId)
+                || match.getRoutePlan().getDriver().getId().equals(userId);
+        if (!isParticipant) {
+            throw new ForbiddenException("Only the load owner or the route plan's driver can reject this match");
+        }
 
         if (match.getStatus() != MatchStatus.PENDING) {
             throw new BadRequestException("Only PENDING matches can be rejected");
@@ -234,7 +284,7 @@ public class LoadMatchingService {
 
         Long routeDriverId = match.getRoutePlan().getDriver().getId();
         if (!routeDriverId.equals(driverId)) {
-            throw new BadRequestException("Only the matched route plan's driver can update delivery status");
+            throw new ForbiddenException("Only the matched route plan's driver can update delivery status");
         }
 
         return match;
@@ -267,8 +317,8 @@ public class LoadMatchingService {
         boolean dev = hasAcceptableDeviation(routePlan, load);
 
         if (!open || !cap || !time || !dev) {
-            System.out.println("Eşleşme başarısız! LoadID: " + load.getId() + " RouteID: " + routePlan.getId());
-            System.out.println("Detaylar -> Open: " + open + ", Capacity: " + cap + ", Time: " + time + ", Deviation: " + dev);
+            LOGGER.debug("No match: loadId={} routePlanId={} open={} capacity={} time={} deviation={}",
+                    load.getId(), routePlan.getId(), open, cap, time, dev);
         }
 
         return open && cap && time && dev;

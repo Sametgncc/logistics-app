@@ -6,6 +6,7 @@ import com.logistics.backend.entity.enums.Role;
 import com.logistics.backend.entity.user.DriverDocument;
 import com.logistics.backend.entity.user.User;
 import com.logistics.backend.exception.BadRequestException;
+import com.logistics.backend.exception.ForbiddenException;
 import com.logistics.backend.exception.ResourceNotFoundException;
 import com.logistics.backend.mapper.DriverDocumentMapper;
 import com.logistics.backend.payload.request.CreateDriverDocumentRequest;
@@ -16,12 +17,14 @@ import com.logistics.backend.repository.user.UserRepository;
 import com.logistics.backend.service.user.NotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
 
 @Service
 @RequiredArgsConstructor
+@Transactional
 public class DriverDocumentService {
 
     private final DriverDocumentRepository driverDocumentRepository;
@@ -29,12 +32,12 @@ public class DriverDocumentService {
     private final DriverDocumentMapper driverDocumentMapper;
     private final NotificationService notificationService;
 
-    public DriverDocumentResponse uploadDocument(CreateDriverDocumentRequest request) {
-        User driver = userRepository.findById(request.getDriverId())
-                .orElseThrow(() -> new ResourceNotFoundException("Driver not found with id: " + request.getDriverId()));
+    public DriverDocumentResponse uploadDocument(CreateDriverDocumentRequest request, Long driverId) {
+        User driver = userRepository.findById(driverId)
+                .orElseThrow(() -> new ResourceNotFoundException("Driver not found with id: " + driverId));
 
         validateDriver(driver);
-        validateDocumentDoesNotExist(request);
+        validateDocumentDoesNotExist(driverId, request);
 
         DriverDocument document = DriverDocument.builder()
                 .driver(driver)
@@ -113,8 +116,12 @@ public class DriverDocumentService {
         return driverDocumentMapper.toResponse(savedDocument);
     }
 
-    public DriverDocumentResponse getDocumentById(Long documentId) {
-        return driverDocumentMapper.toResponse(findDocumentById(documentId));
+    public DriverDocumentResponse getDocumentById(Long documentId, Long userId, boolean admin) {
+        DriverDocument document = findDocumentById(documentId);
+        if (!admin && !document.getDriver().getId().equals(userId)) {
+            throw new ForbiddenException("You can only view your own documents");
+        }
+        return driverDocumentMapper.toResponse(document);
     }
 
     private DriverDocument findDocumentById(Long documentId) {
@@ -128,9 +135,9 @@ public class DriverDocumentService {
         }
     }
 
-    private void validateDocumentDoesNotExist(CreateDriverDocumentRequest request) {
+    private void validateDocumentDoesNotExist(Long driverId, CreateDriverDocumentRequest request) {
         boolean exists = driverDocumentRepository.existsByDriverIdAndDocumentType(
-                request.getDriverId(),
+                driverId,
                 request.getDocumentType()
         );
 

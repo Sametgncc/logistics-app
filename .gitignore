@@ -44,3 +44,6 @@ build/
 ### VS Code ###
 .vscode/
 
+
+# IntelliJ build output
+out/

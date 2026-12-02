@@ -4,6 +4,7 @@ import com.logistics.backend.entity.business.Vehicle;
 import com.logistics.backend.entity.enums.Role;
 import com.logistics.backend.entity.user.User;
 import com.logistics.backend.exception.BadRequestException;
+import com.logistics.backend.exception.ForbiddenException;
 import com.logistics.backend.exception.ResourceNotFoundException;
 import com.logistics.backend.mapper.VehicleMapper;
 import com.logistics.backend.payload.request.CreateVehicleRequest;
@@ -13,20 +14,22 @@ import com.logistics.backend.repository.business.VehicleRepository;
 import com.logistics.backend.repository.user.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
 @Service
 @RequiredArgsConstructor
+@Transactional
 public class VehicleService {
 
     private final VehicleRepository vehicleRepository;
     private final UserRepository userRepository;
     private final VehicleMapper vehicleMapper;
 
-    public VehicleResponse createVehicle(CreateVehicleRequest request) {
-        User owner = userRepository.findById(request.getOwnerId())
-                .orElseThrow(() -> new ResourceNotFoundException("Owner not found with id: " + request.getOwnerId()));
+    public VehicleResponse createVehicle(CreateVehicleRequest request, Long ownerId) {
+        User owner = userRepository.findById(ownerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Owner not found with id: " + ownerId));
 
         validateOwnerIsDriver(owner);
         validatePlateNumberIsUnique(request.getPlateNumber());
@@ -65,8 +68,8 @@ public class VehicleService {
                 .toList();
     }
 
-    public VehicleResponse updateVehicle(Long id, UpdateVehicleRequest request) {
-        Vehicle vehicle = findVehicleById(id);
+    public VehicleResponse updateVehicle(Long id, UpdateVehicleRequest request, Long userId, boolean admin) {
+        Vehicle vehicle = findManagedVehicle(id, userId, admin);
 
         String normalizedPlate = normalizePlateNumber(request.getPlateNumber());
 
@@ -83,8 +86,8 @@ public class VehicleService {
         return vehicleMapper.toResponse(vehicleRepository.save(vehicle));
     }
 
-    public VehicleResponse deactivateVehicle(Long id) {
-        Vehicle vehicle = findVehicleById(id);
+    public VehicleResponse deactivateVehicle(Long id, Long userId, boolean admin) {
+        Vehicle vehicle = findManagedVehicle(id, userId, admin);
 
         if (Boolean.FALSE.equals(vehicle.getActive())) {
             throw new BadRequestException("Vehicle is already inactive");
@@ -95,8 +98,8 @@ public class VehicleService {
         return vehicleMapper.toResponse(vehicleRepository.save(vehicle));
     }
 
-    public VehicleResponse activateVehicle(Long id) {
-        Vehicle vehicle = findVehicleById(id);
+    public VehicleResponse activateVehicle(Long id, Long userId, boolean admin) {
+        Vehicle vehicle = findManagedVehicle(id, userId, admin);
 
         if (Boolean.TRUE.equals(vehicle.getActive())) {
             throw new BadRequestException("Vehicle is already active");
@@ -105,6 +108,14 @@ public class VehicleService {
         vehicle.setActive(true);
 
         return vehicleMapper.toResponse(vehicleRepository.save(vehicle));
+    }
+
+    private Vehicle findManagedVehicle(Long id, Long userId, boolean admin) {
+        Vehicle vehicle = findVehicleById(id);
+        if (!admin && (vehicle.getOwner() == null || !vehicle.getOwner().getId().equals(userId))) {
+            throw new ForbiddenException("Only the owner of this vehicle can change it");
+        }
+        return vehicle;
     }
 
     private Vehicle findVehicleById(Long id) {

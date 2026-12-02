@@ -20,6 +20,18 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.logistics.backend.exception.GlobalExceptionHandler;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 import java.util.List;
 
@@ -33,22 +45,22 @@ public class WebSecurityConfig {
 
 
     private static final String[] AUTH_WHITE_LIST = {
-            "/swagger-ui.html",
-            "/swagger-resources/**",
-            "/v2/api-docs",
-            "/webjars/**",
             "/auth/login",
             "/auth/forgot-password",
-            "/auth/reset-password",
             "/auth/register",
             "/auth/verify",
             "/auth/set-password",
-            "/user/register/**",
             "/auth/google",
             "/ws-logistics/**",
-            "/payments/iyzico/callback"
-
+            "/ws",
+            "/payments/iyzico/callback",
+            "/error"
     };
+
+    @Value("${app.cors.allowed-origins:http://localhost:*}")
+    private List<String> allowedOriginPatterns;
+
+    private final ObjectMapper objectMapper;
 
     @Bean
     public AuthenticationManager authenticationManager(AuthenticationConfiguration authenticationConfiguration) throws Exception{
@@ -59,18 +71,18 @@ public class WebSecurityConfig {
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
-                .cors(cors -> cors.configurationSource(request -> {
-                    CorsConfiguration config = new CorsConfiguration();
-                    config.setAllowedOrigins(List.of("*"));
-                    config.setAllowedMethods(List.of("*"));
-                    config.setAllowedHeaders(List.of("*"));
-                    return config;
-                }))
+                .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(AUTH_WHITE_LIST).permitAll()
                         .anyRequest().authenticated()
+                )
+                .exceptionHandling(exceptions -> exceptions
+                        .authenticationEntryPoint((request, response, ex) -> writeError(response, request,
+                                HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Oturum açmanız gerekiyor"))
+                        .accessDeniedHandler((request, response, ex) -> writeError(response, request,
+                                HttpStatus.FORBIDDEN, "FORBIDDEN", "Bu işlemi gerçekleştirmek için yetkiniz bulunmamaktadır"))
                 )
                 .headers(headers -> headers
                         .frameOptions(frameOptions -> frameOptions.sameOrigin())
@@ -82,6 +94,27 @@ public class WebSecurityConfig {
     }
 
 
+
+    @Bean
+    public CorsConfigurationSource corsConfigurationSource() {
+        CorsConfiguration config = new CorsConfiguration();
+        config.setAllowedOriginPatterns(allowedOriginPatterns);
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
+        config.setMaxAge(3600L);
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", config);
+        return source;
+    }
+
+    private void writeError(HttpServletResponse response, HttpServletRequest request,
+                            HttpStatus status, String error, String message) throws IOException {
+        response.setStatus(status.value());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        objectMapper.writeValue(response.getOutputStream(),
+                GlobalExceptionHandler.body(status, error, message, request.getRequestURI(), null));
+    }
 
     @Bean
     public AuthTokenFilter authenticationJwtTokenFilter(){

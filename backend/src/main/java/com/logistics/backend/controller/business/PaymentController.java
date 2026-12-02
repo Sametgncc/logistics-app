@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import com.logistics.backend.security.service.UserDetailsImpl;
 import com.logistics.backend.service.business.PaymentService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -18,6 +19,10 @@ import org.springframework.web.servlet.view.RedirectView;
 public class PaymentController {
 
     private final PaymentService paymentService;
+
+    /** Expo deep link (e.g. nakliyeciniz://payment) or web URL; "/success" or "/failed" is appended. */
+    @Value("${app.payment.redirect-base-url:http://localhost:8081/payment}")
+    private String redirectBaseUrl;
 
     @PostMapping("/checkout")
     public CheckoutPaymentResponse startCheckout(
@@ -31,12 +36,14 @@ public class PaymentController {
     public RedirectView iyzicoCallback(@RequestParam String token) {
         CheckoutPaymentResponse response = paymentService.verifyCheckout(token);
 
-        String frontendBaseUrl = "http://localhost:5000";
+        String base = redirectBaseUrl.endsWith("/") ? redirectBaseUrl.substring(0, redirectBaseUrl.length() - 1) : redirectBaseUrl;
+        String paymentId = String.valueOf(response.getPaymentId());
 
-        if (response.getStatus() == PaymentStatus.PAID) {
-            return new RedirectView(frontendBaseUrl + "/payment-success?token=" + token);
-        } else {
-            return new RedirectView(frontendBaseUrl + "/payment-failed");
-        }
+        RedirectView redirect = response.getStatus() == PaymentStatus.PAID
+                ? new RedirectView(base + "/success?paymentId=" + paymentId)
+                : new RedirectView(base + "/failed?paymentId=" + paymentId);
+        redirect.setContextRelative(false);
+        redirect.setHttp10Compatible(false);
+        return redirect;
     }
 }

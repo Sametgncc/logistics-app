@@ -24,6 +24,14 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import com.logistics.backend.exception.BadRequestException;
+import com.logistics.backend.exception.ConflictException;
+import com.logistics.backend.exception.ResourceNotFoundException;
+import com.logistics.backend.payload.request.ForgotPasswordRequest;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -40,6 +48,10 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final JwtUtils jwtUtils;
 
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final int CODE_VALID_MINUTES = 10;
+    private static final int MAX_CODE_ATTEMPTS = 5;
+
     private static final String PASSWORD_PATTERN = "^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[.@#$%^&+=!])(?=\\S+$).{8,}$";
 
     public ResponseMessage<UserResponse> register(RegisterRequest request) {
@@ -50,15 +62,15 @@ public class AuthService {
         if (existingUserOpt.isPresent()) {
             User existingUser = existingUserOpt.get();
             if (existingUser.isEmailVerified()) {
-                throw new RuntimeException("Bu email ile zaten kayıtlı ve doğrulanmış bir hesap var. Lütfen giriş yapın.");
+                throw new ConflictException("Bu email ile zaten kayıtlı ve doğrulanmış bir hesap var. Lütfen giriş yapın.");
             }
-            existingUser.setVerificationCode(code);
-            existingUser.setVerificationCodeExpire(LocalDateTime.now().plusMinutes(5));
+            issueCode(existingUser, code);
             savedUser = userRepository.save(existingUser);
         } else {
-            User newUser = userMapper.toUser(request, code, LocalDateTime.now().plusMinutes(5));
+            User newUser = userMapper.toUser(request, code, LocalDateTime.now().plusMinutes(CODE_VALID_MINUTES));
+            newUser.setVerificationAttempts(0);
             RoleType customerRole = roleRepository.findByRole(Role.CUSTOMER)
-                    .orElseThrow(() -> new RuntimeException("CUSTOMER rolü bulunamadı."));
+                    .orElseThrow(() -> new IllegalStateException("CUSTOMER rolü bulunamadı."));
             newUser.setRole(customerRole);
             savedUser = userRepository.save(newUser);
         }
@@ -72,27 +84,73 @@ public class AuthService {
                 .build();
     }
 
+    /** Starts the "forgot password" flow; the user then calls /auth/set-password with the e-mailed code. */
+    public ResponseMessage<UserResponse> forgotPassword(ForgotPasswordRequest request) {
+        // Same answer whether or not the account exists, so the endpoint cannot be used to discover e-mails.
+        userRepository.findByEmail(request.getEmail())
+                .filter(User::isEmailVerified)
+                .filter(user -> !Boolean.FALSE.equals(user.getEnabled()))
+                .ifPresent(user -> {
+                    String code = generateCode();
+                    issueCode(user, code);
+                    userRepository.save(user);
+                    emailService.sendVerificationMail(user.getEmail(), code);
+                });
+
+        return ResponseMessage.<UserResponse>builder()
+                .message(SuccessMessages.PASSWORD_RESET_CODE_SENT)
+                .httpStatus(HttpStatus.OK)
+                .build();
+    }
+
     private String generateCode() {
-        return String.valueOf((int) ((Math.random() * 900000) + 100000));
+        return String.valueOf(100000 + RANDOM.nextInt(900000));
+    }
+
+    private void issueCode(User user, String code) {
+        user.setVerificationCode(code);
+        user.setVerificationCodeExpire(LocalDateTime.now().plusMinutes(CODE_VALID_MINUTES));
+        user.setVerificationAttempts(0);
+    }
+
+    /** Checks the e-mailed code: must exist, not be expired, match, and not be brute-forced. */
+    private void checkCode(User user, String code) {
+        if (user.getVerificationCode() == null || user.getVerificationCodeExpire() == null
+                || user.getVerificationCodeExpire().isBefore(LocalDateTime.now())) {
+            throw new BadRequestException("Kodun süresi doldu veya geçersiz. Lütfen yeni kod isteyin.");
+        }
+
+        int attempts = user.getVerificationAttempts() == null ? 0 : user.getVerificationAttempts();
+        if (attempts >= MAX_CODE_ATTEMPTS) {
+            throw new BadRequestException("Çok fazla hatalı deneme. Lütfen yeni kod isteyin.");
+        }
+
+        if (!MessageDigest.isEqual(user.getVerificationCode().getBytes(StandardCharsets.UTF_8),
+                String.valueOf(code).getBytes(StandardCharsets.UTF_8))) {
+            user.setVerificationAttempts(attempts + 1);
+            if (attempts + 1 >= MAX_CODE_ATTEMPTS) {
+                user.setVerificationCode(null);
+                user.setVerificationCodeExpire(null);
+            }
+            userRepository.save(user);
+            throw new BadRequestException("Doğrulama kodu hatalı");
+        }
     }
 
     public ResponseMessage<UserResponse> verify(VerifyRequest request) {
         User user = userRepository
                 .findByEmail(request.getEmail())
-                .orElseThrow(() -> new RuntimeException("Kullanıcı bulunamadı."));
+                .orElseThrow(() -> new BadRequestException("Doğrulama kodu hatalı"));
 
         if (user.isEmailVerified()) {
-            throw new RuntimeException("E-posta zaten doğrulanmış.");
+            throw new ConflictException("E-posta zaten doğrulanmış.");
         }
 
-        if (user.getVerificationCodeExpire() == null || user.getVerificationCodeExpire().isBefore(LocalDateTime.now())) {
-            throw new RuntimeException("Kod süresi doldu. Lütfen tekrar kod isteyin.");
-        }
-        if (!user.getVerificationCode().equals(request.getCode())) {
-            throw new RuntimeException("Kod yanlış");
-        }
+        checkCode(user, request.getCode());
 
+        // The same code is used once more by /auth/set-password, so give the user time to choose a password.
         user.setEmailVerified(true);
+        user.setVerificationCodeExpire(LocalDateTime.now().plusMinutes(CODE_VALID_MINUTES));
         User savedUser = userRepository.save(user);
 
         return ResponseMessage.<UserResponse>builder()
@@ -104,28 +162,29 @@ public class AuthService {
 
     public ResponseMessage<UserResponse> setPassword(SetPasswordRequest request) {
         User user = userRepository.findByEmail(request.getEmail())
-                .orElseThrow(() -> new RuntimeException("Kullanıcı bulunamadı."));
+                .orElseThrow(() -> new BadRequestException("Doğrulama kodu hatalı"));
 
         if (!user.isEmailVerified()) {
-            throw new RuntimeException("Önce e-postanızı doğrulamanız gerekmektedir.");
+            throw new BadRequestException("Önce e-postanızı doğrulamanız gerekmektedir.");
         }
 
-        if (user.getVerificationCode() != null && !user.getVerificationCode().equals(request.getCode())) {
-            throw new RuntimeException("Geçersiz doğrulama kodu.");
-        }
+        // A valid, unexpired code is ALWAYS required. Before this fix a used (null) code let anyone
+        // set a new password for any verified e-mail.
+        checkCode(user, request.getCode());
 
         if (request.getPassword() == null || !Pattern.matches(PASSWORD_PATTERN, request.getPassword())) {
-            throw new RuntimeException("Şifre en az 8 karakter uzunluğunda olmalı, en az bir büyük harf, bir küçük harf, bir rakam ve bir özel karakter içermelidir.");
+            throw new BadRequestException("Şifre en az 8 karakter uzunluğunda olmalı, en az bir büyük harf, bir küçük harf, bir rakam ve bir özel karakter içermelidir.");
         }
 
         user.setPassword(passwordEncoder.encode(request.getPassword()));
         user.setVerificationCode(null);
         user.setVerificationCodeExpire(null);
+        user.setVerificationAttempts(0);
 
 
         if (user.getRole() == null) {
              RoleType customerRole = roleRepository.findByRole(Role.CUSTOMER)
-                .orElseThrow(() -> new RuntimeException("CUSTOMER rolü bulunamadı."));
+                .orElseThrow(() -> new IllegalStateException("CUSTOMER rolü bulunamadı."));
              user.setRole(customerRole);
         }
 
@@ -156,7 +215,7 @@ public class AuthService {
         String token = jwtUtils.generateJwtToken(authentication);
 
         User user = userRepository.findByEmail(request.getEmail())
-                .orElseThrow(() -> new RuntimeException("Kullanıcı bulunamadı."));
+                .orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı."));
 
         UserResponse userResponse = userMapper.toUserResponse(user);
         userResponse.setToken(token);
@@ -170,7 +229,7 @@ public class AuthService {
 
     public ResponseMessage<UserResponse> completeProfile(CompleteProfileRequest request, String email) {
         User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("User not found."));
+                .orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı."));
 
         user.setName(request.getName());
         user.setLastName(request.getLastName());

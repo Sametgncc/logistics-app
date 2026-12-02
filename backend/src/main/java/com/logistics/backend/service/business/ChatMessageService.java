@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 
@@ -41,7 +42,7 @@ public class ChatMessageService {
                 .senderId(sender.getId())
                 .recipientId(receiver.getId())
                 .content(messageDto.getContent())
-                .timestamp(LocalDateTime.now(ZoneOffset.UTC))
+                .timestamp(LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS))
                 .build();
 
         ChatMessage saved = messageRepository.save(chatMessage);

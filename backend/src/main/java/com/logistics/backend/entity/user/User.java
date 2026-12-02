@@ -51,6 +51,10 @@ public class User {
 
     private LocalDateTime verificationCodeExpire;
 
+    /** Wrong code attempts for the current verification code; the code is burned after too many. */
+    @Builder.Default
+    private Integer verificationAttempts = 0;
+
     @Column(nullable = false)
     @Builder.Default
     private Boolean enabled = true;

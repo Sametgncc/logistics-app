@@ -6,6 +6,9 @@ import com.logistics.backend.entity.enums.Role;
 import com.logistics.backend.entity.enums.RoutePlanStatus;
 import com.logistics.backend.entity.user.User;
 import com.logistics.backend.exception.BadRequestException;
+import com.logistics.backend.exception.ForbiddenException;
+import com.logistics.backend.payload.response.PageResponse;
+import org.springframework.data.domain.Pageable;
 import com.logistics.backend.exception.ResourceNotFoundException;
 import com.logistics.backend.mapper.RoutePlanMapper;
 import com.logistics.backend.payload.request.CreateRoutePlanRequest;
@@ -16,6 +19,7 @@ import com.logistics.backend.repository.business.VehicleRepository;
 import com.logistics.backend.repository.user.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 
 import java.math.BigDecimal;
@@ -24,6 +28,7 @@ import java.util.List;
 
 @Service
 @RequiredArgsConstructor
+@Transactional
 public class RoutePlanService {
 
     private final RoutePlanRepository routePlanRepository;
@@ -33,9 +38,9 @@ public class RoutePlanService {
 
     private final LoadMatchingService loadMatchingService;
 
-    public RoutePlanResponse createRoutePlan(CreateRoutePlanRequest request) {
-        User driver = userRepository.findById(request.getDriverId())
-                .orElseThrow(() -> new ResourceNotFoundException("Driver not found with id: " + request.getDriverId()));
+    public RoutePlanResponse createRoutePlan(CreateRoutePlanRequest request, Long driverId) {
+        User driver = userRepository.findById(driverId)
+                .orElseThrow(() -> new ResourceNotFoundException("Driver not found with id: " + driverId));
 
         Vehicle vehicle = vehicleRepository.findById(request.getVehicleId())
                 .orElseThrow(() -> new ResourceNotFoundException("Vehicle not found with id: " + request.getVehicleId()));
@@ -85,20 +90,16 @@ public class RoutePlanService {
         return routePlanMapper.toResponse(routePlan);
     }
 
-    public List<RoutePlanResponse> getOpenRoutePlans() {
-        return routePlanRepository.findByStatus(RoutePlanStatus.OPEN)
-                .stream()
-                .map(routePlanMapper::toResponse)
-                .toList();
+    public PageResponse<RoutePlanResponse> getOpenRoutePlans(Pageable pageable) {
+        return PageResponse.of(routePlanRepository.findByStatus(RoutePlanStatus.OPEN, pageable), routePlanMapper::toResponse);
     }
 
-    public RoutePlanResponse updateRoutePlan(Long id, UpdateRoutePlanRequest request) {
-        RoutePlan routePlan = routePlanRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Route plan not found with id: " + id));
+    public RoutePlanResponse updateRoutePlan(Long id, UpdateRoutePlanRequest request, Long userId) {
+        RoutePlan routePlan = findOwnedRoutePlan(id, userId);
 
-        if (routePlan.getStatus() == RoutePlanStatus.CANCELLED ||
-                routePlan.getStatus() == RoutePlanStatus.COMPLETED) {
-            throw new BadRequestException("Cancelled or completed route plans cannot be updated");
+        // Once a load is accepted the remaining capacity is bookkeeping, so only OPEN plans can be edited.
+        if (routePlan.getStatus() != RoutePlanStatus.OPEN) {
+            throw new BadRequestException("Only OPEN route plans can be updated");
         }
 
         validateTimes(request.getDepartureTime(), request.getEstimatedArrivalTime());
@@ -120,9 +121,12 @@ public class RoutePlanService {
         return routePlanMapper.toResponse(updatedRoutePlan);
     }
 
-    public RoutePlanResponse cancelRoutePlan(Long id) {
-        RoutePlan routePlan = routePlanRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Route plan not found with id: " + id));
+    public RoutePlanResponse cancelRoutePlan(Long id, Long userId) {
+        RoutePlan routePlan = findOwnedRoutePlan(id, userId);
+
+        if (routePlan.getStatus() == RoutePlanStatus.IN_PROGRESS) {
+            throw new BadRequestException("A route plan that is in progress cannot be cancelled");
+        }
 
         if (routePlan.getStatus() == RoutePlanStatus.COMPLETED) {
             throw new BadRequestException("Completed route plan cannot be cancelled");
@@ -136,6 +140,17 @@ public class RoutePlanService {
 
         RoutePlan cancelledRoutePlan = routePlanRepository.save(routePlan);
         return routePlanMapper.toResponse(cancelledRoutePlan);
+    }
+
+    private RoutePlan findOwnedRoutePlan(Long id, Long userId) {
+        RoutePlan routePlan = routePlanRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Route plan not found with id: " + id));
+
+        if (!routePlan.getDriver().getId().equals(userId)) {
+            throw new ForbiddenException("Only the driver of this route plan can change it");
+        }
+
+        return routePlan;
     }
 
     private void validateDriver(User driver) {

@@ -22,14 +22,16 @@ public class AuthController {
     private final AuthService authService;
     private final GoogleAuthService googleAuthService;
 
+    /** Body: {"token": "<Google ID token>"}. Response has the same shape as /auth/login (object.token = JWT). */
     @PostMapping("/google")
-    public ResponseEntity<String> googleLogin(@RequestBody TokenRequest request) {
-        try {
-            String systemJwt = googleAuthService.authenticateWithGoogle(request.getToken());
-            return ResponseEntity.ok(systemJwt);
-        } catch (Exception e) {
-            return ResponseEntity.status(401).body("Kimlik doğrulama başarısız!");
-        }
+    public ResponseEntity<ResponseMessage<UserResponse>> googleLogin(@RequestBody TokenRequest request) {
+        return ResponseEntity.ok(googleAuthService.authenticateWithGoogle(request.getToken()));
+    }
+
+    /** Sends a reset code to the e-mail (if the account exists). Then call /auth/set-password with that code. */
+    @PostMapping("/forgot-password")
+    public ResponseEntity<ResponseMessage<UserResponse>> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        return ResponseEntity.ok(authService.forgotPassword(request));
     }
 
     @PostMapping("/register")
@@ -54,6 +56,7 @@ public class AuthController {
 
     @PostMapping("/complete-profile")
     public ResponseEntity<ResponseMessage<UserResponse>> completeProfile(@Valid @RequestBody CompleteProfileRequest request, @AuthenticationPrincipal UserDetails userDetails) {
+        // Not in the public white list, so userDetails is always present here.
         return ResponseEntity.ok(authService.completeProfile(request, userDetails.getUsername()));
     }
 }

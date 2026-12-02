@@ -7,6 +7,7 @@ import com.logistics.backend.payload.request.UpdateUserRequest;
 import com.logistics.backend.payload.response.ResponseMessage;
 import com.logistics.backend.payload.response.UserResponse;
 import com.logistics.backend.repository.user.UserRepository;
+import com.logistics.backend.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -21,7 +22,7 @@ public class UserService {
 
     public ResponseMessage<UserResponse> getUserProfile(String email) {
         User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("User not found with email: " + email));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
         UserResponse userResponse = userMapper.toUserResponse(user);
 
         return ResponseMessage.<UserResponse>builder()
@@ -34,7 +35,7 @@ public class UserService {
     @Transactional
     public ResponseMessage<UserResponse> updateUserProfile(String email, UpdateUserRequest updateUserRequest) {
         User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("User not found with email: " + email));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
 
         if (updateUserRequest.getName() != null && !updateUserRequest.getName().isEmpty()) {
             user.setName(updateUserRequest.getName());

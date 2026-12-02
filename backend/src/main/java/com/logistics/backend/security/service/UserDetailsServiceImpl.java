@@ -28,7 +28,8 @@ public class UserDetailsServiceImpl implements UserDetailsService {
                 user.getName(),
                 user.getPassword(),
                 user.getRole().getRole(),
-                user.getDriverApproved()
+                user.getDriverApproved(),
+                user.getEnabled()
         );
     }
 }
