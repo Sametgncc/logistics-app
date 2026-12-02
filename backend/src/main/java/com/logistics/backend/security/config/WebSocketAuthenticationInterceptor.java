@@ -50,6 +50,14 @@ public class WebSocketAuthenticationInterceptor implements ChannelInterceptor {
                 && accessor.getUser() == null) {
             throw new AccessDeniedException("WebSocket bağlantısı doğrulanmadı");
         }
+
+        // Clients may only subscribe to their own user queues (/user/queue/messages, /user/queue/tracking ...).
+        if (StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
+            String destination = accessor.getDestination();
+            if (destination == null || !destination.startsWith("/user/queue/")) {
+                throw new AccessDeniedException("Bu kanala abone olamazsınız");
+            }
+        }
         return message;
     }
 

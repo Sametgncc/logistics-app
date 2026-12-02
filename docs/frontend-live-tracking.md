@@ -12,16 +12,14 @@ Konumu haritada göstermeden önce yükün `IN_TRANSIT` olmasını bekleyin. `st
 
 ## Taşıma başlatma ve bitirme
 
-Teklif kabul edildikten sonra pending eşleşme listesi bu kaydı döndürmez. Sürücü, teklif cevabındaki `loadId` ile kabul edilen eşleşmeyi alır:
-
-`GET /load-matches/loads/{loadId}/accepted`
-
-Bu endpoint yalnızca ilgili müşteri veya sürücüye açıktır. Dönen `id`, `matchId`'dir.
+Taşıma, kabul edilmiş ve **ödemesi alınmış** teklif üzerinden başlatılır (ödeme kontrolü atlanamasın diye eşleşme üzerinden başlatma kaldırıldı):
 
 ```text
-PATCH /load-matches/{matchId}/start-transit
-PATCH /load-matches/{matchId}/complete-delivery
+PATCH /transport-offers/{offerId}/start-transit
+PATCH /transport-offers/{offerId}/complete-delivery
 ```
+
+Cevap `TransportOfferResponse`'tur; `routePlanId` canlı konum gönderimi için kullanılır. Kabul edilen eşleşme bilgisi gerekirse `GET /load-matches/loads/{loadId}/accepted` (yalnızca ilgili müşteri veya sürücü) ile alınabilir.
 
 `start-transit` başarılı olduğunda sürücü uygulamasında arka plan konum servisini başlatın. `complete-delivery` başarılı olduğunda derhal durdurun ve yerel konum kuyruğunu temizleyin.
 
@@ -72,7 +70,7 @@ Müşteri sadece kendi yükünü çağırabilir. Başarılı cevap örneği:
 }
 ```
 
-Ardından mevcut SockJS/STOMP bağlantısında `CONNECT` native header'ına `Authorization: Bearer <jwt>` ekleyip şu kullanıcıya özel kanala abone olun:
+Ardından STOMP bağlantısında (React Native için düz WebSocket: `ws://<host>:8080/ws`, tarayıcı için SockJS: `/ws-logistics`) `CONNECT` native header'ına `Authorization: Bearer <jwt>` ekleyip şu kullanıcıya özel kanala abone olun:
 
 ```text
 /user/queue/tracking

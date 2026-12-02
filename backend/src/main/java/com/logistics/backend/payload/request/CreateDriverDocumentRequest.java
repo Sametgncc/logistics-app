@@ -9,7 +9,7 @@ import lombok.Data;
 @Data
 public class CreateDriverDocumentRequest {
 
-    @NotNull(message = "Driver id cannot be null")
+    /** Ignored: the server always uses the authenticated user. Kept so older clients do not break. */
     private Long driverId;
 
     @NotNull(message = "Document type cannot be null")

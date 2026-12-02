@@ -24,14 +24,17 @@ public class JwtUtils {
     @Value("${backendapi.app.jwtExpirationMs:86400000}") // Default 24h if not set
     private long jwtExpirationMs;
 
-    @Value("${backendapi.app.jwtSecret:MySecretKeyWhichIsVerySecureAndLongEnoughToUseWithHS512Algorithm1234567890}") // Default secret
+    @Value("${backendapi.app.jwtSecret}")
     private String jwtSecret;
 
     private Key key;
 
     @PostConstruct
     public void init() {
-        this.key = Keys.hmacShaKeyFor(jwtSecret.getBytes());
+        if (jwtSecret == null || jwtSecret.getBytes(java.nio.charset.StandardCharsets.UTF_8).length < 64) {
+            throw new IllegalStateException("BACKENDAPI_APP_JWTSECRET must be set and at least 64 bytes long (HS512)");
+        }
+        this.key = Keys.hmacShaKeyFor(jwtSecret.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     public String generateJwtToken(Authentication authentication) {

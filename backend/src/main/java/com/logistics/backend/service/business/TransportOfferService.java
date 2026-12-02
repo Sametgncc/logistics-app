@@ -15,6 +15,7 @@ import com.logistics.backend.entity.enums.Role;
 import com.logistics.backend.entity.enums.RoutePlanStatus;
 import com.logistics.backend.entity.user.User;
 import com.logistics.backend.exception.BadRequestException;
+import com.logistics.backend.exception.ForbiddenException;
 import com.logistics.backend.exception.ResourceNotFoundException;
 import com.logistics.backend.mapper.TransportOfferMapper;
 import com.logistics.backend.payload.request.CreateTransportOfferRequest;
@@ -37,6 +38,7 @@ import java.util.List;
 
 @Service
 @RequiredArgsConstructor
+@Transactional
 public class TransportOfferService {
 
     private final TransportOfferRepository transportOfferRepository;
@@ -132,24 +134,36 @@ public class TransportOfferService {
         return transportOfferMapper.toResponse(savedOffer);
     }
 
-    public List<TransportOfferResponse> getOffersByLoadId(Long loadId) {
-        loadRepository.findById(loadId)
+    /** The load owner sees every offer on the load; anyone else only sees the offers they take part in. */
+    public List<TransportOfferResponse> getOffersByLoadId(Long loadId, Long userId) {
+        Load load = loadRepository.findById(loadId)
                 .orElseThrow(() -> new ResourceNotFoundException("Load not found with id: " + loadId));
+        boolean isOwner = load.getCustomer().getId().equals(userId);
 
         return transportOfferRepository.findByLoadId(loadId)
                 .stream()
+                .filter(offer -> isOwner || isOfferParticipant(offer, userId))
                 .map(transportOfferMapper::toResponse)
                 .toList();
     }
 
-    public List<TransportOfferResponse> getOffersByRoutePlanId(Long routePlanId) {
-        routePlanRepository.findById(routePlanId)
+    /** The route plan's driver sees every offer on it; anyone else only sees the offers they take part in. */
+    public List<TransportOfferResponse> getOffersByRoutePlanId(Long routePlanId, Long userId) {
+        RoutePlan routePlan = routePlanRepository.findById(routePlanId)
                 .orElseThrow(() -> new ResourceNotFoundException("Route plan not found with id: " + routePlanId));
+        boolean isOwner = routePlan.getDriver().getId().equals(userId);
 
         return transportOfferRepository.findByRoutePlanId(routePlanId)
                 .stream()
+                .filter(offer -> isOwner || isOfferParticipant(offer, userId))
                 .map(transportOfferMapper::toResponse)
                 .toList();
+    }
+
+    public TransportOfferResponse getOfferById(Long offerId, Long userId) {
+        TransportOffer offer = findOfferById(offerId);
+        requireParticipant(offer, userId);
+        return transportOfferMapper.toResponse(offer);
     }
 
     public List<TransportOfferResponse> getOffersByDriverId(Long driverId) {
@@ -252,12 +266,16 @@ public class TransportOfferService {
     }
 
     @Transactional
-    public TransportOfferResponse acceptOffer(Long offerId) {
+    public TransportOfferResponse acceptOffer(Long offerId, Long userId) {
         TransportOffer offer = findOfferById(offerId);
+        requireRecipient(offer, userId);
 
         if (offer.getStatus() != OfferStatus.PENDING) {
             throw new BadRequestException("Only PENDING offers can be accepted");
         }
+
+        // Load / route plan may have changed since the offer was made (another offer accepted, capacity used...).
+        validateLoadAndRoutePlan(offer.getLoad(), offer.getRoutePlan());
 
         offer.setStatus(OfferStatus.ACCEPTED);
         offer.setRespondedAt(LocalDateTime.now());
@@ -317,12 +335,22 @@ public class TransportOfferService {
 
         loadMatchingService.completeDelivery(matchId, driverId);
         offer.setStatus(OfferStatus.COMPLETED);
+
+        // Customer has paid; after delivery the amount waits to be settled to the driver.
+        paymentRepository.findByTransportOfferId(offer.getId())
+                .filter(payment -> payment.getStatus() == PaymentStatus.PAID)
+                .ifPresent(payment -> {
+                    payment.setStatus(PaymentStatus.SETTLEMENT_PENDING);
+                    paymentRepository.save(payment);
+                });
         transportOfferRepository.save(offer);
         return transportOfferMapper.toResponse(offer);
     }
 
-    public TransportOfferResponse rejectOffer(Long offerId) {
+    @Transactional
+    public TransportOfferResponse rejectOffer(Long offerId, Long userId) {
         TransportOffer offer = findOfferById(offerId);
+        requireRecipient(offer, userId);
 
         if (offer.getStatus() != OfferStatus.PENDING) {
             throw new BadRequestException("Only PENDING offers can be rejected");
@@ -337,8 +365,13 @@ public class TransportOfferService {
         return transportOfferMapper.toResponse(savedOffer);
     }
 
-    public TransportOfferResponse cancelOffer(Long offerId) {
+    @Transactional
+    public TransportOfferResponse cancelOffer(Long offerId, Long userId) {
         TransportOffer offer = findOfferById(offerId);
+
+        if (!offer.getOfferedBy().getId().equals(userId)) {
+            throw new ForbiddenException("Only the user who made this offer can cancel it");
+        }
 
         if (offer.getStatus() != OfferStatus.PENDING) {
             throw new BadRequestException("Only PENDING offers can be cancelled");
@@ -351,6 +384,20 @@ public class TransportOfferService {
         notifyOfferCounterparty(savedOffer, NotificationType.TRANSPORT_OFFER_CANCELLED, "Offer cancelled", "A transport offer was cancelled.");
 
         return transportOfferMapper.toResponse(savedOffer);
+    }
+
+    private void requireParticipant(TransportOffer offer, Long userId) {
+        if (!isOfferParticipant(offer, userId)) {
+            throw new ForbiddenException("You are not a participant of this offer");
+        }
+    }
+
+    /** Accept / reject is done by the side that received the offer, never by the side that made it. */
+    private void requireRecipient(TransportOffer offer, Long userId) {
+        requireParticipant(offer, userId);
+        if (offer.getOfferedBy().getId().equals(userId)) {
+            throw new ForbiddenException("You cannot respond to your own offer");
+        }
     }
 
     private TransportOffer findOfferById(Long offerId) {
@@ -366,7 +413,7 @@ public class TransportOfferService {
         }
 
         if (!offer.getDriver().getId().equals(driverId)) {
-            throw new BadRequestException("Only the accepted offer's driver can update delivery status");
+            throw new ForbiddenException("Only the accepted offer's driver can update delivery status");
         }
 
         return offer;

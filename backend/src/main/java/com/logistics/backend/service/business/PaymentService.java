@@ -105,6 +105,11 @@ public class PaymentService {
         Payment payment = paymentRepository.findByIyzicoToken(token)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment session not found"));
 
+        // iyzico may call back more than once; never downgrade a completed payment.
+        if (payment.getStatus() == PaymentStatus.PAID || payment.getStatus() == PaymentStatus.SETTLEMENT_PENDING) {
+            return toResponse(payment, null);
+        }
+
         RetrieveCheckoutFormRequest request = new RetrieveCheckoutFormRequest();
         request.setLocale(Locale.TR.getValue());
         request.setConversationId(payment.getConversationId());

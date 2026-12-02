@@ -17,7 +17,6 @@ import java.util.List;
 @RestController
 @RequestMapping("/transport-offers")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 public class TransportOfferController {
 
     private final TransportOfferService transportOfferService;
@@ -33,24 +32,41 @@ public class TransportOfferController {
     }
 
     @PreAuthorize("isAuthenticated()")
+    @GetMapping("/{offerId}")
+    public TransportOfferResponse getOfferById(
+            @PathVariable Long offerId,
+            @AuthenticationPrincipal UserDetailsImpl userDetails
+    ) {
+        return transportOfferService.getOfferById(offerId, userDetails.getId());
+    }
+
+    @PreAuthorize("isAuthenticated()")
     @GetMapping("/loads/{loadId}")
-    public List<TransportOfferResponse> getOffersByLoadId(@PathVariable Long loadId) {
-        return transportOfferService.getOffersByLoadId(loadId);
+    public List<TransportOfferResponse> getOffersByLoadId(
+            @PathVariable Long loadId,
+            @AuthenticationPrincipal UserDetailsImpl userDetails
+    ) {
+        return transportOfferService.getOffersByLoadId(loadId, userDetails.getId());
     }
 
     @PreAuthorize("isAuthenticated()")
     @GetMapping("/route-plans/{routePlanId}")
-    public List<TransportOfferResponse> getOffersByRoutePlanId(@PathVariable Long routePlanId) {
-        return transportOfferService.getOffersByRoutePlanId(routePlanId);
+    public List<TransportOfferResponse> getOffersByRoutePlanId(
+            @PathVariable Long routePlanId,
+            @AuthenticationPrincipal UserDetailsImpl userDetails
+    ) {
+        return transportOfferService.getOffersByRoutePlanId(routePlanId, userDetails.getId());
     }
 
-    @PreAuthorize("hasAnyAuthority('DRIVER', 'ROLE_DRIVER')")
+    /** Kept for older clients; prefer /my-offers/driver. Only your own id (or ADMIN) is allowed. */
+    @PreAuthorize("hasAuthority('ADMIN') or (hasAuthority('DRIVER') and #driverId == authentication.principal.id)")
     @GetMapping("/drivers/{driverId}")
     public List<TransportOfferResponse> getOffersByDriverId(@PathVariable Long driverId) {
         return transportOfferService.getOffersByDriverId(driverId);
     }
 
-    @PreAuthorize("hasAnyAuthority('CUSTOMER', 'ROLE_CUSTOMER')")
+    /** Kept for older clients; prefer /my-offers/customer. Only your own id (or ADMIN) is allowed. */
+    @PreAuthorize("hasAuthority('ADMIN') or #customerId == authentication.principal.id")
     @GetMapping("/customers/{customerId}")
     public List<TransportOfferResponse> getOffersByCustomerId(@PathVariable Long customerId) {
         return transportOfferService.getOffersByCustomerId(customerId);
@@ -69,20 +85,29 @@ public class TransportOfferController {
 
     @PreAuthorize("hasAnyAuthority('DRIVER', 'ROLE_DRIVER', 'CUSTOMER', 'ROLE_CUSTOMER')")
     @PatchMapping("/{offerId}/accept")
-    public TransportOfferResponse acceptOffer(@PathVariable Long offerId) {
-        return transportOfferService.acceptOffer(offerId);
+    public TransportOfferResponse acceptOffer(
+            @PathVariable Long offerId,
+            @AuthenticationPrincipal UserDetailsImpl userDetails
+    ) {
+        return transportOfferService.acceptOffer(offerId, userDetails.getId());
     }
 
     @PreAuthorize("hasAnyAuthority('DRIVER', 'ROLE_DRIVER', 'CUSTOMER', 'ROLE_CUSTOMER')")
     @PatchMapping("/{offerId}/reject")
-    public TransportOfferResponse rejectOffer(@PathVariable Long offerId) {
-        return transportOfferService.rejectOffer(offerId);
+    public TransportOfferResponse rejectOffer(
+            @PathVariable Long offerId,
+            @AuthenticationPrincipal UserDetailsImpl userDetails
+    ) {
+        return transportOfferService.rejectOffer(offerId, userDetails.getId());
     }
 
     @PreAuthorize("hasAnyAuthority('DRIVER', 'ROLE_DRIVER', 'CUSTOMER', 'ROLE_CUSTOMER')")
     @PatchMapping("/{offerId}/cancel")
-    public TransportOfferResponse cancelOffer(@PathVariable Long offerId) {
-        return transportOfferService.cancelOffer(offerId);
+    public TransportOfferResponse cancelOffer(
+            @PathVariable Long offerId,
+            @AuthenticationPrincipal UserDetailsImpl userDetails
+    ) {
+        return transportOfferService.cancelOffer(offerId, userDetails.getId());
     }
 
     @PreAuthorize("hasAnyAuthority('DRIVER', 'ROLE_DRIVER') or authentication.principal.driverApproved == true")

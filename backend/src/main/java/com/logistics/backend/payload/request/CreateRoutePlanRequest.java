@@ -13,7 +13,7 @@ import java.time.LocalDateTime;
 @Builder
 public class CreateRoutePlanRequest {
 
-    @NotNull
+    /** Ignored: the server always uses the authenticated user. Kept so older clients do not break. */
     private Long driverId;
 
     @NotNull

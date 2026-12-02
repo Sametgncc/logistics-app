@@ -44,6 +44,10 @@ public class AuthTokenFilter extends OncePerRequestFilter {
                 Long userIdFromToken = jwtUtils.getUserIdFromJwtToken(jwt);
 
                 UserDetails userDetails = userDetailsService.loadUserByUsername(email);
+                if (!userDetails.isEnabled()) {
+                    filterChain.doFilter(request, response);
+                    return;
+                }
 
                 if (userDetails instanceof UserDetailsImpl) {
                     UserDetailsImpl userDetailsImpl = (UserDetailsImpl) userDetails;

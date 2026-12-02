@@ -123,7 +123,7 @@ class DeliveryLifecycleIntegrationTest {
         DeliveryFixture fixture = createFixture();
         User anotherDriver = userRepository.save(user("another-driver@example.com"));
 
-        assertThrows(BadRequestException.class, () ->
+        assertThrows(AccessDeniedException.class, () ->
                 loadMatchingService.startTransit(fixture.match().getId(), anotherDriver.getId()));
     }
 
@@ -155,7 +155,7 @@ class DeliveryLifecycleIntegrationTest {
                 .createdAt(LocalDateTime.now())
                 .build());
 
-        TransportOfferResponse accepted = transportOfferService.acceptOffer(offer.getId());
+        TransportOfferResponse accepted = transportOfferService.acceptOffer(offer.getId(), customer.getId());
 
         assertEquals(MatchStatus.ACCEPTED,
                 loadMatchRepository.findById(match.getId()).orElseThrow().getStatus());

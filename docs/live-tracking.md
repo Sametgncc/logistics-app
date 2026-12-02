@@ -29,7 +29,7 @@ Son bilinen konum:
 
 Bu endpoint sadece ilgili yükün müşterisine açıktır. Cevaptaki `stale` alanı, sürücünün cihazında konumun iki dakikadan uzun süredir güncellenmediğini belirtir.
 
-Canlı güncellemeler için uygulama mevcut STOMP/SockJS bağlantısına JWT ile bağlanıp şuraya abone olur:
+Canlı güncellemeler için uygulama STOMP bağlantısına (`/ws` düz WebSocket veya `/ws-logistics` SockJS) JWT ile bağlanıp şuraya abone olur:
 
 `/user/queue/tracking`
 

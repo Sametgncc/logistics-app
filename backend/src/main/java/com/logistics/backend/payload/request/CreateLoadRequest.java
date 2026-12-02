@@ -9,7 +9,7 @@ import java.time.LocalDateTime;
 @Data
 public class CreateLoadRequest {
 
-    @NotNull(message = "Customer id cannot be null")
+    /** Ignored: the server always uses the authenticated user. Kept so older clients do not break. */
     private Long customerId;
 
     @NotBlank(message = "Pickup city cannot be blank")

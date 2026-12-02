@@ -12,7 +12,7 @@ import java.math.BigDecimal;
 @Data
 public class CreateVehicleRequest {
 
-    @NotNull(message = "Owner id cannot be null")
+    /** Only honoured for ADMIN users; everyone else always creates vehicles for themselves. */
     private Long ownerId;
 
     @NotBlank(message = "Plate number cannot be blank")

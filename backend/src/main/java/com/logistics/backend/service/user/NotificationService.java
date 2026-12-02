@@ -9,7 +9,11 @@ import com.logistics.backend.mapper.NotificationMapper;
 import com.logistics.backend.payload.response.NotificationResponse;
 import com.logistics.backend.repository.user.NotificationRepository;
 import com.logistics.backend.repository.user.UserRepository;
+import com.logistics.backend.exception.ForbiddenException;
+import com.logistics.backend.payload.response.PageResponse;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Pageable;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -48,11 +52,13 @@ public class NotificationService {
         return notificationMapper.toResponse(notificationRepository.save(notification));
     }
 
-    public List<NotificationResponse> getMyNotifications(Long userId) {
-        return notificationRepository.findByUserIdOrderByCreatedAtDesc(userId)
-                .stream()
-                .map(notificationMapper::toResponse)
-                .toList();
+    public PageResponse<NotificationResponse> getMyNotifications(Long userId, Pageable pageable) {
+        return PageResponse.of(notificationRepository.findByUserId(userId, pageable), notificationMapper::toResponse);
+    }
+
+    @Transactional
+    public int markAllAsRead(Long userId) {
+        return notificationRepository.markAllAsRead(userId, LocalDateTime.now());
     }
 
     public long getUnreadCount(Long userId) {
@@ -77,7 +83,7 @@ public class NotificationService {
                 .orElseThrow(() -> new ResourceNotFoundException("Notification not found with id: " + notificationId));
 
         if (!notification.getUser().getId().equals(userId)) {
-            throw new BadRequestException("Notification does not belong to current user");
+            throw new ForbiddenException("Notification does not belong to current user");
         }
 
         return notification;

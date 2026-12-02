@@ -18,6 +18,7 @@ public class UserDetailsImpl implements UserDetails {
     private String email;
     private String name;
     private Boolean driverApproved;
+    private Boolean enabled = true;
 
     @JsonIgnore
     private String password;
@@ -25,7 +26,12 @@ public class UserDetailsImpl implements UserDetails {
     private Collection<? extends GrantedAuthority> authorities;
 
     public UserDetailsImpl(Long id, String email, String name, String password, Role role, Boolean driverApproved) {
+        this(id, email, name, password, role, driverApproved, true);
+    }
+
+    public UserDetailsImpl(Long id, String email, String name, String password, Role role, Boolean driverApproved, Boolean enabled) {
         this.id = id;
+        this.enabled = !Boolean.FALSE.equals(enabled);
         this.email = email;
         this.name = name;
         this.password = password;
@@ -46,5 +52,20 @@ public class UserDetailsImpl implements UserDetails {
     @Override
     public String getUsername() {
         return email;
+    }
+
+    @Override
+    public boolean isEnabled() {
+        return !Boolean.FALSE.equals(enabled);
+    }
+
+    @JsonIgnore
+    public boolean isAdmin() {
+        return hasAuthority("ADMIN");
+    }
+
+    public boolean hasAuthority(String authority) {
+        return authorities != null && authorities.stream()
+                .anyMatch(granted -> authority.equals(granted.getAuthority()));
     }
 }
